@@ -188,11 +188,12 @@ impl Hub {
         self.windows.borrow().clone()
     }
 
-    /// The window that is recording, if any.
+    /// The window that is recording, if any. One saving its audio has let go of
+    /// the microphone, so the next meeting can start while it saves.
     fn recording(&self) -> Option<Rc<Recorder>> {
         self.recorders()
             .into_iter()
-            .find(|r| matches!(r.state.get(), State::Recording | State::Stopping))
+            .find(|r| r.state.get() == State::Recording)
     }
 
     /// Where the bar widget and the keybindings act: the window recording,
@@ -271,6 +272,10 @@ impl Hub {
                     set_name(&r.title_row, title);
                 }
                 r.start();
+                // A window made for this start is not on screen yet.
+                if !r.window.is_visible() {
+                    r.window.present();
+                }
             }
             "stop" => r.stop(),
             "compact" => r.set_compact(!r.compact.get()),
