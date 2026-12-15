@@ -139,7 +139,7 @@ impl Hub {
         } else {
             mic.set_mics(&mics);
         }
-        system.set_input(computer.then_some(crate::audio::COMPUTER_AUDIO));
+        system.set_input(computer.then_some(crate::audio::computer_audio().as_str()));
         let hub = Rc::new(Hub {
             mic,
             system,
@@ -371,6 +371,20 @@ pub fn run(open: Option<&str>) -> glib::ExitCode {
     }
 }
 
+/// The outputs to record the computer audio from: "Default output" and the
+/// ones there are now, with the saved one selected.
+fn output_dropdown() -> gtk::DropDown {
+    let outputs = crate::audio::outputs();
+    let mut labels = vec!["Default output"];
+    labels.extend(outputs.iter().map(|o| o.label.as_str()));
+    let dropdown = gtk::DropDown::from_strings(&labels);
+    dropdown.set_valign(gtk::Align::Center);
+    let saved = settings::load_computer_output();
+    let selected = outputs.iter().position(|o| o.name == saved);
+    dropdown.set_selected(selected.map_or(0, |i| i as u32 + 1));
+    dropdown
+}
+
 /// Seconds between SSH checks of the "Transcribe on" host.
 const REACHABLE_EVERY: u32 = 30;
 
@@ -462,6 +476,7 @@ struct Recorder {
     mic_rows: RefCell<Vec<MicRow>>,
     computer_row: adw::ActionRow,
     computer_check: gtk::CheckButton,
+    computer_output: gtk::DropDown,
     webcam: crate::webcam::Webcam,
     /// Waiting for the camera's first frame before the audio starts or resumes.
     starting: Cell<bool>,
@@ -727,6 +742,8 @@ impl Recorder {
             .activatable_widget(&computer_check)
             .build();
         computer_row.add_prefix(&computer_check);
+        let computer_output = output_dropdown();
+        computer_row.add_suffix(&computer_output);
         group.add(&title_row);
         group.add(&format_row);
         group.add(&language_row);
@@ -1133,6 +1150,7 @@ impl Recorder {
             mic_rows: RefCell::default(),
             computer_row,
             computer_check,
+            computer_output,
             webcam: crate::webcam::Webcam::new(frames_tx),
             starting: Cell::new(false),
             awake: Cell::new(0),
@@ -1235,6 +1253,18 @@ impl Recorder {
                 && matches!(r.state.get(), State::Idle | State::Done)
             {
                 r.fill_mic_rows();
+            }
+        });
+        let weak = Rc::downgrade(self);
+        self.computer_output.connect_selected_notify(move |dropdown| {
+            if let Some(r) = weak.upgrade() {
+                let outputs = crate::audio::outputs();
+                let name = (dropdown.selected() as usize)
+                    .checked_sub(1)
+                    .and_then(|i| outputs.get(i))
+                    .map_or("", |o| o.name.as_str());
+                settings::save_computer_output(name);
+                r.apply_mic_choice();
             }
         });
         let weak = Rc::downgrade(self);
@@ -1378,7 +1408,7 @@ impl Recorder {
             let devices: Vec<String> = meters.iter().map(|(device, _)| device.clone()).collect();
             self.mic.set_mics(&devices);
             self.system
-                .set_input(computer.then_some(crate::audio::COMPUTER_AUDIO));
+                .set_input(computer.then_some(crate::audio::computer_audio().as_str()));
             self.show_mic_meters(&meters);
             self.system_block.set_visible(computer);
             self.compact_system_meter.set_visible(computer);

@@ -123,6 +123,15 @@ pub fn save_computer_audio(on: bool) {
     save("computer_audio", if on { "on" } else { "off" });
 }
 
+/// The output whose monitor is recorded as the computer audio, "" for the default.
+pub fn load_computer_output() -> String {
+    load()["system_device"].as_str().unwrap_or_default().to_owned()
+}
+
+pub fn save_computer_output(name: &str) {
+    save("system_device", name);
+}
+
 /// What the mic side is called in new transcripts, "You" until you change it.
 pub fn load_your_name() -> String {
     load()["your_name"]

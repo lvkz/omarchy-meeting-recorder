@@ -353,7 +353,30 @@ pub fn microphones() -> (Vec<Microphone>, String) {
         .output()
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
         .unwrap_or_default();
-    (parse_microphones(&listed), default)
+    (parse_sources(&listed, false), default)
+}
+
+/// The outputs there are now, as the monitors that record what each one plays.
+pub fn outputs() -> Vec<Microphone> {
+    let listed = Command::new("pactl")
+        .args(["--format=json", "list", "sources"])
+        .stderr(Stdio::null())
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
+    parse_sources(&listed, true)
+}
+
+/// The monitor to record as the computer audio: the output picked in the app,
+/// or the default output's when none was picked or it is gone. For a call
+/// played on another output than the default, say a USB headset.
+pub fn computer_audio() -> String {
+    let saved = crate::settings::load_computer_output();
+    if !saved.is_empty() && outputs().iter().any(|o| o.name == saved) {
+        saved
+    } else {
+        COMPUTER_AUDIO.to_owned()
+    }
 }
 
 /// The microphones to record, in the order of `present`: the ones `chosen`
@@ -380,7 +403,8 @@ pub fn pick_mics(present: &[Microphone], default: &str, chosen: Option<&[String]
         .unwrap_or_default()
 }
 
-fn parse_microphones(json: &str) -> Vec<Microphone> {
+/// The microphones in `pactl`'s JSON, or with `monitors` the outputs' monitors.
+fn parse_sources(json: &str, monitors: bool) -> Vec<Microphone> {
     let Ok(serde_json::Value::Array(sources)) = serde_json::from_str(json) else {
         return Vec::new();
     };
@@ -394,13 +418,14 @@ fn parse_microphones(json: &str) -> Vec<Microphone> {
             let input = properties["media.class"]
                 .as_str()
                 .is_none_or(|class| class.starts_with("Audio/Source"));
-            if monitor || !input {
+            if monitor != monitors || !monitor && !input {
                 return None;
             }
-            let label = source["description"]
+            let description = source["description"]
                 .as_str()
                 .filter(|d| !d.trim().is_empty())
                 .unwrap_or(name);
+            let label = description.strip_prefix("Monitor of ").unwrap_or(description);
             Some(Microphone {
                 name: name.to_owned(),
                 label: label.to_owned(),
@@ -957,7 +982,7 @@ mod tests {
             {"name": "rnnoise_source", "description": "Noise canceled mic",
              "properties": {"media.class": "Audio/Source/Virtual"}}
         ]"#;
-        let found = parse_microphones(json);
+        let found = parse_sources(json, false);
         let names: Vec<(&str, &str)> = found
             .iter()
             .map(|m| (m.name.as_str(), m.label.as_str()))
@@ -973,6 +998,11 @@ mod tests {
                 ("rnnoise_source", "Noise canceled mic"),
             ]
         );
-        assert!(parse_microphones("not json").is_empty());
+        let outputs = parse_sources(json, true);
+        assert_eq!(outputs.len(), 1);
+        assert_eq!(outputs[0].name, "alsa_output.pci.analog-stereo.monitor");
+        assert_eq!(outputs[0].label, "Headphone");
+        assert!(parse_sources("not json", false).is_empty());
+        assert!(parse_sources("not json", true).is_empty());
     }
 }
