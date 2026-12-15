@@ -371,6 +371,9 @@ pub fn run(open: Option<&str>) -> glib::ExitCode {
     }
 }
 
+/// Seconds between SSH checks of the "Transcribe on" host.
+const REACHABLE_EVERY: u32 = 30;
+
 /// Where recordings are transcribed: this computer or an SSH host. A saved
 /// host gone from `~/.ssh/config` is still listed, so the choice shows.
 fn remote_row() -> adw::ComboRow {
@@ -388,14 +391,52 @@ fn remote_row() -> adw::ComboRow {
         .build();
     let selected = hosts.iter().position(|host| *host == saved);
     row.set_selected(selected.map_or(0, |i| i as u32 + 1));
+    let dot = gtk::Label::new(Some("○"));
+    dot.set_tooltip_text(Some("Checking SSH…"));
+    row.add_suffix(&dot);
+    show_reachable(&dot);
+    let weak = dot.downgrade();
+    glib::timeout_add_seconds_local(REACHABLE_EVERY, move || match weak.upgrade() {
+        Some(dot) => {
+            show_reachable(&dot);
+            glib::ControlFlow::Continue
+        }
+        None => glib::ControlFlow::Break,
+    });
+    let dot_on_change = dot.clone();
     row.connect_selected_notify(move |row| {
         let host = (row.selected() as usize)
             .checked_sub(1)
             .and_then(|i| hosts.get(i))
             .map_or("", String::as_str);
         settings::save_remote(host);
+        show_reachable(&dot_on_change);
     });
     row
+}
+
+/// Filled dot when the saved host takes an SSH login, outlined when it doesn't.
+/// Hidden for this computer.
+fn show_reachable(dot: &gtk::Label) {
+    let host = settings::load_remote();
+    dot.set_visible(!host.is_empty());
+    if host.is_empty() {
+        return;
+    }
+    let dot = dot.clone();
+    glib::spawn_future_local(async move {
+        let checked = host.clone();
+        let up = gio::spawn_blocking(move || crate::remote::reachable(&checked))
+            .await
+            .unwrap_or(false);
+        // The choice changed while ssh was connecting; that check reports its own.
+        if settings::load_remote() != host {
+            return;
+        }
+        dot.set_label(if up { "●" } else { "○" });
+        let state = if up { "reachable" } else { "not reachable" };
+        dot.set_tooltip_text(Some(&format!("{host} is {state} over SSH")));
+    });
 }
 
 struct Recorder {

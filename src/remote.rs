@@ -17,6 +17,19 @@ pub fn host() -> Option<String> {
     Some(crate::settings::load_remote()).filter(|host| !host.is_empty())
 }
 
+/// Whether `host` takes an SSH login right now, without a password prompt.
+pub fn reachable(host: &str) -> bool {
+    Command::new("ssh")
+        .args(SSH_OPTS)
+        .arg(host)
+        .arg("true")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
 /// The named hosts of `~/.ssh/config`, to choose from.
 pub fn ssh_hosts() -> Vec<String> {
     let config = std::fs::read_to_string(gtk::glib::home_dir().join(".ssh/config"));
